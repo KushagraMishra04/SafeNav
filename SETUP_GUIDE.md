@@ -43,15 +43,15 @@ SafeNav is an AI-powered safe route finder for **everyone** (solo travellers, ni
 
 Your project is already configured with Firebase (`safenav-4b482`) and all dependencies are installed.
 
-### Option A: Standard Run (Using Built-in On-Device Guardian & .env config)
+### Option A: Standard Run (Using Built-in On-Device Guardian & Free OpenStreetMap)
 ```powershell
-flutter run --dart-define-from-file=.env
+flutter run
 ```
-*(Or simply `flutter run` which falls back to free OpenStreetMap tiles if no Mapbox token is provided).*
+*(Uses 100% free OpenStreetMap & CartoDB tiles — no Mapbox API key or billing required).*
 
 ### Option B: Run Connected to the AI Backend
 ```powershell
-flutter run --dart-define-from-file=.env --dart-define=AGENT_URL=http://10.0.2.2:8000 --dart-define=AGENT_KEY=safenav-secret
+flutter run --dart-define=AGENT_URL=http://10.0.2.2:8000 --dart-define=AGENT_KEY=safenav-secret
 ```
 *(On Android emulators, `10.0.2.2` automatically points to `localhost` on your computer).*
 

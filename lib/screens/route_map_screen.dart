@@ -50,7 +50,6 @@ class RouteMapScreen extends StatefulWidget {
 }
 
 class _RouteMapScreenState extends State<RouteMapScreen> {
-  static const String _mapboxToken = String.fromEnvironment('MAPBOX_ACCESS_TOKEN');
   final _map = MapController();
   final _engine = SafetyEngine();
   final _reviews = ReviewService();
@@ -2336,10 +2335,8 @@ class _RouteMapScreenState extends State<RouteMapScreen> {
           ),
           children: [
             TileLayer(
-              urlTemplate: _mapboxToken.isNotEmpty
-                  ? (_night
-                      ? 'https://api.mapbox.com/styles/v1/mapbox/navigation-night-v1/tiles/256/{z}/{x}/{y}@2x?access_token=$_mapboxToken'
-                      : 'https://api.mapbox.com/styles/v1/mapbox/streets-v12/tiles/256/{z}/{x}/{y}@2x?access_token=$_mapboxToken')
+              urlTemplate: _night
+                  ? 'https://a.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png'
                   : 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
               userAgentPackageName: 'com.example.safenav',
             ),
