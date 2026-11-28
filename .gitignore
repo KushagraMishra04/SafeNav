@@ -50,3 +50,10 @@ app.*.map.json
 # Scratch & temporary test scripts
 scratch/
 
+# Environment variables & secrets
+.env
+.env.*
+!.env.example
+*.zip
+
+

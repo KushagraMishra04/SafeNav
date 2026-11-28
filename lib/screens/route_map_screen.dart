@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:battery_plus/battery_plus.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:geolocator/geolocator.dart';
@@ -49,6 +50,7 @@ class RouteMapScreen extends StatefulWidget {
 }
 
 class _RouteMapScreenState extends State<RouteMapScreen> {
+  static const String _mapboxToken = String.fromEnvironment('MAPBOX_ACCESS_TOKEN');
   final _map = MapController();
   final _engine = SafetyEngine();
   final _reviews = ReviewService();
@@ -469,6 +471,26 @@ class _RouteMapScreenState extends State<RouteMapScreen> {
                     ),
                   ),
                   const SizedBox(height: 16),
+                  if (tempItems.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 14),
+                      child: SizedBox(
+                        width: double.infinity,
+                        child: FilledButton.tonalIcon(
+                          icon: const Icon(Icons.share_location_rounded, size: 18),
+                          label: const Text('Share Live Location Now'),
+                          style: FilledButton.styleFrom(
+                            backgroundColor: AppColors.blue.withValues(alpha: 0.12),
+                            foregroundColor: AppColors.blue,
+                            padding: const EdgeInsets.symmetric(vertical: 11),
+                          ),
+                          onPressed: () {
+                            Navigator.pop(ctx, false);
+                            _shareLiveLocation();
+                          },
+                        ),
+                      ),
+                    ),
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
@@ -1190,8 +1212,10 @@ class _RouteMapScreenState extends State<RouteMapScreen> {
   // ---------- shake to SOS ----------
   void _onShake() => _sosCountdown(); // works any time this screen is open; 5-second cancel countdown
 
-  // ---------- live trip sharing & authorities dispatch ----------
-  Future<void> _shareTrip() async {
+  // ---------- live trip sharing & trusted contacts dispatch ----------
+  Future<void> _shareTrip() => _shareLiveLocation();
+
+  Future<void> _shareLiveLocation() async {
     final at = _me;
     if (at == null) {
       _toast('Waiting for your GPS location. Please wait a moment and try again.');
@@ -1214,10 +1238,16 @@ class _RouteMapScreenState extends State<RouteMapScreen> {
 
     if (!mounted) return;
 
-    var shareWithContacts = _contacts.isNotEmpty;
-    var shareWithPolice = false;
+    final destName = _dest?.name ?? (_navigating ? 'Walking Route' : 'My Current Location');
+    final r = _sel;
+    final eta = r == null ? 0 : (r.raw.durationS / 60).ceil();
 
-    final confirmed = await showModalBottomSheet<bool>(
+    // Set of selected phone numbers, initially all saved contacts
+    final selectedPhones = Set<String>.from(_contactItems.map((c) => c.phone));
+    bool isLiveTrip = true;
+    bool shareWithPolice = false;
+
+    await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.white,
@@ -1226,202 +1256,633 @@ class _RouteMapScreenState extends State<RouteMapScreen> {
       ),
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setModalState) {
+          final liveLink = _trip.link ??
+              '${TripShare.trackUrl}?t=${_trip.id ?? "demo"}&token=${_trip.shareToken ?? ""}';
+          final mapsLink = 'https://maps.google.com/?q=${at.latitude.toStringAsFixed(6)},${at.longitude.toStringAsFixed(6)}';
+          final who = _userName.trim().isNotEmpty ? _userName.trim() : 'SafeNav User';
+
+          final messagePreview = isLiveTrip
+              ? (destName != 'My Current Location'
+                  ? "$who: I'm walking to $destName${eta > 0 ? ' (about $eta min)' : ''}. Follow my live location on SafeNav: $liveLink"
+                  : "$who: I'm sharing my live location with you on SafeNav. Follow my live path in real-time: $liveLink")
+              : "$who: Here is my current GPS location: $mapsLink (SafeNav)";
+
           return SafeArea(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(20, 20, 20, 24),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Row(
-                    children: [
-                      Container(
-                        padding: const EdgeInsets.all(10),
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight: MediaQuery.of(ctx).size.height * 0.88,
+              ),
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    // Handle bar
+                    Center(
+                      child: Container(
+                        width: 40,
+                        height: 4,
                         decoration: BoxDecoration(
-                          color: AppColors.blue.withOpacity(0.12),
-                          borderRadius: BorderRadius.circular(12),
+                          color: Colors.grey.shade300,
+                          borderRadius: BorderRadius.circular(4),
                         ),
-                        child: const Icon(Icons.share_location_rounded, color: AppColors.blue),
                       ),
-                      const SizedBox(width: 14),
-                      const Expanded(
+                    ),
+                    const SizedBox(height: 14),
+
+                    // Title Header
+                    Row(
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.all(10),
+                          decoration: BoxDecoration(
+                            color: AppColors.blue.withValues(alpha: 0.12),
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Icon(
+                            _trip.active ? Icons.share_location : Icons.share_location_outlined,
+                            color: _trip.active ? const Color(0xFF2E7D32) : AppColors.blue,
+                            size: 26,
+                          ),
+                        ),
+                        const SizedBox(width: 14),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  const Text('Share Live Location',
+                                      style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: AppColors.navy)),
+                                  if (_trip.active) ...[
+                                    const SizedBox(width: 8),
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                                      decoration: BoxDecoration(
+                                        color: const Color(0xFFE8F5E9),
+                                        borderRadius: BorderRadius.circular(10),
+                                        border: Border.all(color: const Color(0xFF81C784)),
+                                      ),
+                                      child: const Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          CircleAvatar(radius: 3, backgroundColor: Color(0xFF2E7D32)),
+                                          SizedBox(width: 4),
+                                          Text('ACTIVE', style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Color(0xFF2E7D32))),
+                                        ],
+                                      ),
+                                    ),
+                                  ],
+                                ],
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                'Share real-time tracking with saved trusted contacts',
+                                style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 16),
+
+                    // Active Trip Status Banner if currently sharing
+                    if (_trip.active)
+                      Container(
+                        margin: const EdgeInsets.only(bottom: 14),
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFF1F8E9),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: const Color(0xFFAED581)),
+                        ),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text('Live Location Sharing',
-                                style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: AppColors.navy)),
-                            SizedBox(height: 2),
-                            Text('Share real-time tracking with contacts & authorities',
-                                style: TextStyle(fontSize: 13, color: Colors.grey)),
+                            const Row(
+                              children: [
+                                Icon(Icons.wifi_tethering, color: Color(0xFF33691E), size: 18),
+                                SizedBox(width: 6),
+                                Text('Live sharing is currently broadcasting',
+                                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF33691E))),
+                              ],
+                            ),
+                            const SizedBox(height: 6),
+                            Text('Contacts opening your live link can watch you move in real time on their web browser.',
+                                style: TextStyle(fontSize: 12, color: Colors.grey.shade700)),
+                            const SizedBox(height: 8),
+                            Row(
+                              children: [
+                                OutlinedButton.icon(
+                                  style: OutlinedButton.styleFrom(
+                                    foregroundColor: const Color(0xFF33691E),
+                                    side: const BorderSide(color: Color(0xFF81C784)),
+                                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                    minimumSize: Size.zero,
+                                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                  ),
+                                  icon: const Icon(Icons.copy, size: 14),
+                                  label: const Text('Copy Live Link', style: TextStyle(fontSize: 11)),
+                                  onPressed: () {
+                                    final l = _trip.link;
+                                    if (l != null) {
+                                      Clipboard.setData(ClipboardData(text: l));
+                                      _toast('Live tracking link copied to clipboard!');
+                                    }
+                                  },
+                                ),
+                                const SizedBox(width: 8),
+                                FilledButton.icon(
+                                  style: FilledButton.styleFrom(
+                                    backgroundColor: Colors.red.shade600,
+                                    foregroundColor: Colors.white,
+                                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                    minimumSize: Size.zero,
+                                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                  ),
+                                  icon: const Icon(Icons.stop_circle_outlined, size: 14),
+                                  label: const Text('Stop Sharing', style: TextStyle(fontSize: 11)),
+                                  onPressed: () async {
+                                    Navigator.pop(ctx);
+                                    await _stopSharing();
+                                    _toast('Live location sharing ended.');
+                                  },
+                                ),
+                              ],
+                            ),
                           ],
                         ),
                       ),
-                    ],
-                  ),
-                  const SizedBox(height: 16),
-                  if (policeName != null)
+
+                    // Mode Selection (Live Trip Tracking vs Static Location Pin)
+                    const Text('Sharing Mode:', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: AppColors.navy)),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(12),
+                            onTap: () => setModalState(() => isLiveTrip = true),
+                            child: Container(
+                              padding: const EdgeInsets.all(12),
+                              decoration: BoxDecoration(
+                                color: isLiveTrip ? AppColors.blue.withValues(alpha: 0.08) : Colors.grey.shade50,
+                                borderRadius: BorderRadius.circular(12),
+                                border: Border.all(
+                                  color: isLiveTrip ? AppColors.blue : Colors.grey.shade300,
+                                  width: isLiveTrip ? 2 : 1,
+                                ),
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    children: [
+                                      Icon(Icons.radar_rounded, size: 18, color: isLiveTrip ? AppColors.blue : Colors.grey),
+                                      const SizedBox(width: 6),
+                                      Text('Live Tracking',
+                                          style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: isLiveTrip ? AppColors.blue : Colors.black87)),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 4),
+                                  Text('Real-time updates as you walk (Web Tracker)',
+                                      style: TextStyle(fontSize: 11, color: Colors.grey.shade600)),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(12),
+                            onTap: () => setModalState(() => isLiveTrip = false),
+                            child: Container(
+                              padding: const EdgeInsets.all(12),
+                              decoration: BoxDecoration(
+                                color: !isLiveTrip ? AppColors.blue.withValues(alpha: 0.08) : Colors.grey.shade50,
+                                borderRadius: BorderRadius.circular(12),
+                                border: Border.all(
+                                  color: !isLiveTrip ? AppColors.blue : Colors.grey.shade300,
+                                  width: !isLiveTrip ? 2 : 1,
+                                ),
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    children: [
+                                      Icon(Icons.pin_drop_rounded, size: 18, color: !isLiveTrip ? AppColors.blue : Colors.grey),
+                                      const SizedBox(width: 6),
+                                      Text('GPS Snapshot',
+                                          style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: !isLiveTrip ? AppColors.blue : Colors.black87)),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 4),
+                                  Text('One-time Google Maps pin of your coordinates',
+                                      style: TextStyle(fontSize: 11, color: Colors.grey.shade600)),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 16),
+
+                    // Saved Trusted Contacts Selection
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Row(
+                          children: [
+                            const Text('Saved Trusted Contacts',
+                                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: AppColors.navy)),
+                            const SizedBox(width: 6),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 1),
+                              decoration: BoxDecoration(
+                                color: AppColors.blue.withValues(alpha: 0.15),
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: Text(
+                                '${selectedPhones.length}/${_contactItems.length}',
+                                style: const TextStyle(color: AppColors.blue, fontWeight: FontWeight.bold, fontSize: 11),
+                              ),
+                            ),
+                          ],
+                        ),
+                        if (_contactItems.isNotEmpty)
+                          TextButton(
+                            style: TextButton.styleFrom(
+                              padding: EdgeInsets.zero,
+                              minimumSize: Size.zero,
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            ),
+                            onPressed: () {
+                              setModalState(() {
+                                if (selectedPhones.length == _contactItems.length) {
+                                  selectedPhones.clear();
+                                } else {
+                                  selectedPhones.addAll(_contactItems.map((c) => c.phone));
+                                }
+                              });
+                            },
+                            child: Text(
+                              selectedPhones.length == _contactItems.length ? 'Clear all' : 'Select all',
+                              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppColors.blue),
+                            ),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+
+                    // Contacts List or Empty State
+                    if (_contactItems.isEmpty)
+                      Container(
+                        padding: const EdgeInsets.all(16),
+                        decoration: BoxDecoration(
+                          color: Colors.grey.shade50,
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: Colors.grey.shade200),
+                        ),
+                        child: Column(
+                          children: [
+                            Icon(Icons.person_add_disabled_outlined, size: 36, color: Colors.grey.shade400),
+                            const SizedBox(height: 6),
+                            const Text('No Trusted Contacts Saved',
+                                style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14, color: AppColors.navy)),
+                            const SizedBox(height: 4),
+                            Text('Save your family or friends to share your live location directly with 1 tap.',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(fontSize: 12, color: Colors.grey.shade600)),
+                            const SizedBox(height: 12),
+                            OutlinedButton.icon(
+                              icon: const Icon(Icons.add, size: 16),
+                              label: const Text('Add Trusted Contacts'),
+                              onPressed: () async {
+                                Navigator.pop(ctx);
+                                await _editContacts();
+                                _shareLiveLocation();
+                              },
+                            ),
+                          ],
+                        ),
+                      )
+                    else
+                      Container(
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: Colors.grey.shade200),
+                        ),
+                        child: Column(
+                          children: [
+                            for (var i = 0; i < _contactItems.length; i++) ...[
+                              if (i > 0) Divider(height: 1, color: Colors.grey.shade200),
+                              CheckboxListTile(
+                                dense: true,
+                                controlAffinity: ListTileControlAffinity.leading,
+                                contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+                                value: selectedPhones.contains(_contactItems[i].phone),
+                                onChanged: (val) {
+                                  setModalState(() {
+                                    if (val == true) {
+                                      selectedPhones.add(_contactItems[i].phone);
+                                    } else {
+                                      selectedPhones.remove(_contactItems[i].phone);
+                                    }
+                                  });
+                                },
+                                title: Row(
+                                  children: [
+                                    Text(_contactItems[i].name,
+                                        style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14, color: AppColors.navy)),
+                                    const SizedBox(width: 8),
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
+                                      decoration: BoxDecoration(
+                                        color: AppColors.blue.withValues(alpha: 0.10),
+                                        borderRadius: BorderRadius.circular(6),
+                                      ),
+                                      child: Text(
+                                        _contactItems[i].relationship,
+                                        style: const TextStyle(fontSize: 10, color: AppColors.blue, fontWeight: FontWeight.bold),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                subtitle: Text(_contactItems[i].phone, style: TextStyle(fontSize: 12, color: Colors.grey.shade600)),
+                                secondary: IconButton(
+                                  icon: const Icon(Icons.sms_outlined, size: 20, color: AppColors.blue),
+                                  tooltip: 'Send SMS to this contact only',
+                                  onPressed: () async {
+                                    if (isLiveTrip && !_trip.active) {
+                                      await _trip.start(
+                                        at: at,
+                                        dest: destName,
+                                        etaMin: eta,
+                                        userName: _userName,
+                                        guardianEnd: _guardianEnd,
+                                      );
+                                    }
+                                    final singleLink = isLiveTrip ? (_trip.link ?? liveLink) : mapsLink;
+                                    final singleMsg = isLiveTrip
+                                        ? "$who: I'm sharing my live location with you on SafeNav. Track my journey live: $singleLink"
+                                        : "$who: Here is my current GPS location: $singleLink (SafeNav)";
+                                    await Emergency.sendSingleSms(_contactItems[i].phone, singleMsg);
+                                    _toast('Location sent to ${_contactItems[i].name}');
+                                  },
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    const SizedBox(height: 14),
+
+                    // Police Alert Checkbox (ERSS 112)
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                      decoration: BoxDecoration(
+                        color: shareWithPolice ? Colors.red.shade50 : Colors.grey.shade50,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: shareWithPolice ? Colors.red.shade300 : Colors.grey.shade300),
+                      ),
+                      child: CheckboxListTile(
+                        value: shareWithPolice,
+                        onChanged: (val) => setModalState(() => shareWithPolice = val ?? false),
+                        controlAffinity: ListTileControlAffinity.leading,
+                        contentPadding: EdgeInsets.zero,
+                        activeColor: Colors.red,
+                        dense: true,
+                        title: Row(
+                          children: [
+                            const Text('Also Dispatch to Police (112 ERSS)',
+                                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Colors.black87)),
+                            const SizedBox(width: 6),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
+                              decoration: BoxDecoration(
+                                color: Colors.red,
+                                borderRadius: BorderRadius.circular(6),
+                              ),
+                              child: const Text('EMERGENCY',
+                                  style: TextStyle(color: Colors.white, fontSize: 9, fontWeight: FontWeight.bold)),
+                            ),
+                          ],
+                        ),
+                        subtitle: Text(
+                          policeName != null
+                              ? 'Dispatches live tracking to 112 & nearest station ($policeName)'
+                              : 'Dispatches live tracking & GPS coordinates to ERSS 112',
+                          style: TextStyle(fontSize: 11, color: Colors.grey.shade700),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+
+                    // Live Message Preview Box
                     Container(
                       padding: const EdgeInsets.all(12),
                       decoration: BoxDecoration(
                         color: Colors.blue.shade50,
                         borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: Colors.blue.shade200),
+                        border: Border.all(color: Colors.blue.shade100),
                       ),
-                      child: Row(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          const Icon(Icons.local_police, color: AppColors.blue, size: 22),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                const Text('Nearby Police Authority (Overpass / ERSS)',
-                                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppColors.blue)),
-                                Text(policeName,
-                                    style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: AppColors.navy),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis),
-                              ],
-                            ),
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              const Row(
+                                children: [
+                                  Icon(Icons.message_outlined, size: 14, color: AppColors.blue),
+                                  SizedBox(width: 6),
+                                  Text('Message Preview',
+                                      style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: AppColors.blue)),
+                                ],
+                              ),
+                              InkWell(
+                                onTap: () {
+                                  Clipboard.setData(ClipboardData(text: messagePreview));
+                                  _toast('Message text copied to clipboard!');
+                                },
+                                child: const Row(
+                                  children: [
+                                    Icon(Icons.copy, size: 12, color: AppColors.blue),
+                                    SizedBox(width: 3),
+                                    Text('Copy', style: TextStyle(fontSize: 11, color: AppColors.blue, fontWeight: FontWeight.bold)),
+                                  ],
+                                ),
+                              ),
+                            ],
                           ),
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                            decoration: BoxDecoration(
-                              color: AppColors.blue,
-                              borderRadius: BorderRadius.circular(6),
-                            ),
-                            child: const Text('112 ERSS',
-                                style: TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.bold)),
+                          const SizedBox(height: 6),
+                          Text(
+                            messagePreview,
+                            style: const TextStyle(fontSize: 12, color: Colors.black87, height: 1.3),
                           ),
                         ],
                       ),
                     ),
-                  const SizedBox(height: 14),
-                  CheckboxListTile(
-                    value: shareWithContacts,
-                    onChanged: (val) {
-                      if (_contacts.isEmpty) {
-                        Navigator.pop(ctx);
-                        _editContacts();
-                        return;
-                      }
-                      setModalState(() => shareWithContacts = val ?? false);
-                    },
-                    title: const Text('Share with Trusted Contacts',
-                        style: TextStyle(fontWeight: FontWeight.w600, fontSize: 15)),
-                    subtitle: Text(
-                      _contacts.isEmpty
-                          ? 'No contacts saved yet (tap to add)'
-                          : 'Sends live link to ${_contacts.length} saved contact(s)',
-                      style: TextStyle(fontSize: 12, color: _contacts.isEmpty ? Colors.red : Colors.grey.shade600),
+                    const SizedBox(height: 16),
+
+                    // Primary Dispatch Button
+                    FilledButton.icon(
+                      style: FilledButton.styleFrom(
+                        backgroundColor: shareWithPolice ? Colors.red.shade700 : AppColors.blue,
+                        padding: const EdgeInsets.symmetric(vertical: 14),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                      ),
+                      onPressed: (selectedPhones.isEmpty && !shareWithPolice)
+                          ? null
+                          : () async {
+                              Navigator.pop(ctx);
+                              _toast('Preparing and sharing live location…');
+
+                              // 1. If live mode, start the live trip in Firestore
+                              if (isLiveTrip && !_trip.active) {
+                                await _trip.start(
+                                  at: at,
+                                  dest: destName,
+                                  etaMin: eta,
+                                  userName: _userName,
+                                  guardianEnd: _guardianEnd,
+                                  alertPolice: shareWithPolice,
+                                  nearestPolice: policeName,
+                                );
+                              }
+
+                              final currentLink = isLiveTrip
+                                  ? (_trip.link ?? liveLink)
+                                  : mapsLink;
+
+                              final finalMessage = isLiveTrip
+                                  ? (destName != 'My Current Location'
+                                      ? "$who: I'm walking to $destName${eta > 0 ? ' (about $eta min)' : ''}. Follow my live location on SafeNav: $currentLink"
+                                      : "$who: I'm sharing my live location with you on SafeNav. Follow my live path in real-time: $currentLink")
+                                  : "$who: Here is my current GPS location: $mapsLink (SafeNav)";
+
+                              // 2. Dispatch to Police if selected
+                              if (shareWithPolice) {
+                                final policeBody = Sos.formatPoliceLiveDispatch(
+                                  userName: _userName,
+                                  lat: at.latitude,
+                                  lng: at.longitude,
+                                  liveTrackUrl: currentLink,
+                                  dest: destName,
+                                  etaMin: eta,
+                                  nearestPoliceStation: policeName,
+                                );
+                                await Sos.sms112(policeBody);
+                                final user = AuthService.instance.currentUser;
+                                if (user != null) {
+                                  unawaited(FirestoreService.instance.logSosEvent(
+                                    uid: user.uid,
+                                    at: at,
+                                    triggerType: 'police_live_share',
+                                    tripId: _trip.id,
+                                    contactsNotified: ['112 (ERSS Police)', ...selectedPhones],
+                                  ));
+                                }
+                              }
+
+                              // 3. Dispatch to selected trusted contacts
+                              if (selectedPhones.isNotEmpty) {
+                                await Emergency.sendAll(selectedPhones.toList(), finalMessage);
+                              }
+
+                              if (mounted) {
+                                setState(() {});
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
+                                    backgroundColor: AppColors.navy,
+                                    behavior: SnackBarBehavior.floating,
+                                    content: Text(
+                                      shareWithPolice
+                                          ? 'Live tracking shared with ${selectedPhones.length} contact(s) & dispatched to ERSS 112'
+                                          : 'Live location shared with ${selectedPhones.length} trusted contact(s)!',
+                                    ),
+                                    action: SnackBarAction(
+                                      label: 'Copy Link',
+                                      textColor: Colors.orangeAccent,
+                                      onPressed: () {
+                                        Clipboard.setData(ClipboardData(text: currentLink));
+                                        _toast('Link copied to clipboard!');
+                                      },
+                                    ),
+                                  ),
+                                );
+                              }
+                            },
+                      icon: Icon(shareWithPolice ? Icons.emergency_share : Icons.send_rounded),
+                      label: Text(
+                        selectedPhones.isEmpty
+                            ? 'Dispatch to Police 112 only'
+                            : 'Share with ${selectedPhones.length} Trusted Contact${selectedPhones.length == 1 ? '' : 's'}',
+                        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+                      ),
                     ),
-                    controlAffinity: ListTileControlAffinity.leading,
-                    contentPadding: EdgeInsets.zero,
-                    activeColor: AppColors.blue,
-                  ),
-                  CheckboxListTile(
-                    value: shareWithPolice,
-                    onChanged: (val) {
-                      setModalState(() => shareWithPolice = val ?? false);
-                    },
-                    title: const Text('Alert & Share with Police (ERSS 112)',
-                        style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15, color: AppColors.navy)),
-                    subtitle: const Text(
-                      'Dispatches live tracking link & GPS coordinates via SMS to 112 and nearest police station',
-                      style: TextStyle(fontSize: 12, color: Colors.black54),
+                    const SizedBox(height: 8),
+
+                    // Secondary action buttons (Copy Link & Manage Contacts)
+                    Row(
+                      children: [
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            style: OutlinedButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(vertical: 10),
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                            ),
+                            icon: const Icon(Icons.copy, size: 16),
+                            label: const Text('Copy Tracking Link', style: TextStyle(fontSize: 12)),
+                            onPressed: () async {
+                              if (isLiveTrip && !_trip.active) {
+                                await _trip.start(
+                                  at: at,
+                                  dest: destName,
+                                  etaMin: eta,
+                                  userName: _userName,
+                                  guardianEnd: _guardianEnd,
+                                );
+                                if (mounted) setState(() {});
+                              }
+                              final l = isLiveTrip ? (_trip.link ?? liveLink) : mapsLink;
+                              Clipboard.setData(ClipboardData(text: l));
+                              _toast('Live tracking link copied to clipboard!');
+                            },
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            style: OutlinedButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(vertical: 10),
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                            ),
+                            icon: const Icon(Icons.manage_accounts_outlined, size: 16),
+                            label: const Text('Manage Contacts', style: TextStyle(fontSize: 12)),
+                            onPressed: () async {
+                              Navigator.pop(ctx);
+                              await _editContacts();
+                              _shareLiveLocation();
+                            },
+                          ),
+                        ),
+                      ],
                     ),
-                    controlAffinity: ListTileControlAffinity.leading,
-                    contentPadding: EdgeInsets.zero,
-                    activeColor: Colors.red,
-                  ),
-                  const SizedBox(height: 16),
-                  FilledButton.icon(
-                    style: FilledButton.styleFrom(
-                      backgroundColor: shareWithPolice ? Colors.red.shade700 : AppColors.blue,
-                      padding: const EdgeInsets.symmetric(vertical: 14),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                    ),
-                    onPressed: (!shareWithContacts && !shareWithPolice)
-                        ? null
-                        : () => Navigator.pop(ctx, true),
-                    icon: Icon(shareWithPolice ? Icons.emergency_share : Icons.share),
-                    label: Text(
-                      shareWithPolice
-                          ? 'Start & Dispatch to Police (112)'
-                          : 'Start Live Trip Sharing',
-                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  TextButton(
-                    onPressed: () => Navigator.pop(ctx, false),
-                    child: const Text('Cancel', style: TextStyle(color: Colors.grey)),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
           );
         },
       ),
     );
-
-    if (confirmed != true || !mounted) return;
-
-    final dest = _dest?.name ?? 'my destination';
-    final r = _sel;
-    final eta = r == null ? 0 : (r.raw.durationS / 60).ceil();
-
-    final live = await _trip.start(
-      at: at,
-      dest: dest,
-      etaMin: eta,
-      guardianEnd: _guardianEnd,
-      alertPolice: shareWithPolice,
-      nearestPolice: policeName,
-    );
-    if (!mounted) return;
-    final link = _trip.link;
-
-    // 1. Dispatch to Police via 112 SMS if selected
-    if (shareWithPolice) {
-      final policeBody = Sos.formatPoliceLiveDispatch(
-        userName: _userName,
-        lat: at.latitude,
-        lng: at.longitude,
-        liveTrackUrl: link,
-        dest: dest,
-        etaMin: eta,
-        nearestPoliceStation: policeName,
-      );
-      await Sos.sms112(policeBody);
-
-      final user = AuthService.instance.currentUser;
-      if (user != null) {
-        unawaited(FirestoreService.instance.logSosEvent(
-          uid: user.uid,
-          at: at,
-          triggerType: 'police_live_share',
-          tripId: _trip.id,
-          contactsNotified: ['112 (ERSS Police)', ..._contacts],
-        ));
-      }
-    }
-
-    // 2. Dispatch to Contacts if selected
-    if (shareWithContacts && _contacts.isNotEmpty) {
-      if (live && link != null) {
-        await Sos.sms(_contacts, "I'm walking to $dest (about $eta min). Follow my live location: $link");
-      } else {
-        await Sos.sms(_contacts,
-            "I'm walking to $dest (about $eta min). I'm here now: https://maps.google.com/?q=${at.latitude},${at.longitude} . I'll message when I arrive.");
-      }
-    }
-
-    _toast(shareWithPolice
-        ? 'Live sharing started & dispatched to ERSS 112 (Nearest: ${policeName ?? "Police"})'
-        : 'Live location sharing started with contacts');
-
-    if (mounted) setState(() {});
   }
 
   /// Explicit 1-tap live location dispatch to ERSS 112 & nearest police station
@@ -1875,8 +2336,13 @@ class _RouteMapScreenState extends State<RouteMapScreen> {
           ),
           children: [
             TileLayer(
-                urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-                userAgentPackageName: 'com.example.safenav'), // use your real application id
+              urlTemplate: _mapboxToken.isNotEmpty
+                  ? (_night
+                      ? 'https://api.mapbox.com/styles/v1/mapbox/navigation-night-v1/tiles/256/{z}/{x}/{y}@2x?access_token=$_mapboxToken'
+                      : 'https://api.mapbox.com/styles/v1/mapbox/streets-v12/tiles/256/{z}/{x}/{y}@2x?access_token=$_mapboxToken')
+                  : 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+              userAgentPackageName: 'com.example.safenav',
+            ),
             PolylineLayer(polylines: [
               for (final r in _routes.where((r) => r.id != _selId))
                 Polyline(points: r.raw.points, strokeWidth: 5, color: _tier(r).withValues(alpha: .45)),
@@ -1968,7 +2434,7 @@ class _RouteMapScreenState extends State<RouteMapScreen> {
         const Icon(Icons.warning_amber_rounded, color: Color(0xFFB36B00)),
         const SizedBox(width: 10),
         Expanded(child: Text(_warning, style: const TextStyle(color: Color(0xFF5A3A00)))),
-        if (!_trip.active) TextButton(onPressed: _shareTrip, child: const Text('Share trip')),
+        if (!_trip.active) TextButton(onPressed: _shareLiveLocation, child: const Text('Share live')),
       ]));
 
   Widget _topBar() => Column(children: [
@@ -1993,6 +2459,14 @@ class _RouteMapScreenState extends State<RouteMapScreen> {
               heroTag: 'loc',
               onPressed: () { if (_me != null) _map.move(_me!, 16); },
               child: const Icon(Icons.my_location)),
+          const SizedBox(width: 8),
+          FloatingActionButton.small(
+              heroTag: 'share_live',
+              tooltip: 'Share Live Location',
+              backgroundColor: _trip.active ? Colors.green.shade700 : null,
+              foregroundColor: _trip.active ? Colors.white : null,
+              onPressed: _shareLiveLocation,
+              child: Icon(_trip.active ? Icons.fmd_good : Icons.share_location_outlined)),
           const SizedBox(width: 8),
           // tap: options. press and hold: instant 5-second SOS countdown
           Material(
@@ -2194,15 +2668,11 @@ class _RouteMapScreenState extends State<RouteMapScreen> {
                   children: [
                     _moreOptionTile(
                       context: sheetContext,
-                      icon: _trip.active ? Icons.link_off : Icons.share_outlined,
-                      label: _trip.active ? 'Stop sharing' : 'Share trip',
+                      icon: _trip.active ? Icons.fmd_good : Icons.share_location_outlined,
+                      label: _trip.active ? 'Live Sharing (Active)' : 'Share Live Location',
                       onTap: () {
                         Navigator.pop(sheetContext);
-                        if (_trip.active) {
-                          _stopSharing();
-                        } else {
-                          _shareTrip();
-                        }
+                        _shareLiveLocation();
                       },
                     ),
                     _moreOptionTile(
@@ -2540,7 +3010,11 @@ class _RouteMapScreenState extends State<RouteMapScreen> {
               if (_demoMode) const Padding(padding: EdgeInsets.only(top: 5), child: Text('Demo walk · simulated location', style: TextStyle(fontSize: 12))),
               const SizedBox(height: 10),
               Wrap(spacing: 7, runSpacing: 4, children: [
-                ActionChip(avatar: const Icon(Icons.share_outlined, size: 17), label: Text(_trip.active ? 'Stop sharing' : 'Share trip'), onPressed: _trip.active ? _stopSharing : _shareTrip),
+                ActionChip(
+                  avatar: Icon(_trip.active ? Icons.fmd_good : Icons.share_location_outlined, size: 17, color: _trip.active ? Colors.green : null),
+                  label: Text(_trip.active ? 'Live Tracking On' : 'Share Live Location'),
+                  onPressed: _shareLiveLocation,
+                ),
                 ActionChip(avatar: const Icon(Icons.place_outlined, size: 17), label: const Text('Nearest safe place'), onPressed: _safePlace),
                 ActionChip(avatar: const Icon(Icons.flag_outlined, size: 17), label: const Text('Report'), onPressed: _quickReport),
                 ActionChip(avatar: const Icon(Icons.timer_outlined, size: 17), label: Text(gEnd == null ? 'Guardian timer' : "I'm safe · ${_mmss(gEnd.difference(DateTime.now()))}"), onPressed: gEnd == null ? _setGuardian : _cancelGuardian),

@@ -275,6 +275,10 @@
         const dest = data.dest || 'Destination';
         const eta = data.etaMin ? `${data.etaMin} mins` : 'Arriving soon';
 
+        if (data.userName) {
+          document.getElementById('userName').innerText = `Tracking ${data.userName}`;
+        }
+
         document.getElementById('destText').innerText = dest;
         document.getElementById('etaText').innerText = eta;
 

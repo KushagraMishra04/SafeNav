@@ -31,8 +31,9 @@ class TripShare {
   /// True when the live link works. False when Firebase or TRACK_URL is not set up.
   Future<bool> start({
     required LatLng at,
-    required String dest,
-    required int etaMin,
+    String dest = 'Current Live Location',
+    int etaMin = 0,
+    String? userName,
     DateTime? guardianEnd,
     bool alertPolice = false,
     String? nearestPolice,
@@ -45,6 +46,7 @@ class TripShare {
       await FirebaseFirestore.instance.collection('trips').doc(newId).set({
         'uid': u.uid,
         'shareToken': newToken,
+        if (userName != null && userName.isNotEmpty) 'userName': userName,
         'lat': at.latitude,
         'lng': at.longitude,
         'dest': dest,
@@ -79,7 +81,7 @@ class TripShare {
     } catch (_) {}
   }
 
-  Future<void> update(LatLng at, {int? etaMin, String? dest, bool force = false}) async {
+  Future<void> update(LatLng at, {int? etaMin, String? dest, String? userName, bool force = false}) async {
     if (id == null) return;
     final now = DateTime.now();
     if (!force && now.difference(_lastSent).inSeconds < 10) return;
@@ -90,6 +92,7 @@ class TripShare {
         'lng': at.longitude,
         if (etaMin != null) 'etaMin': etaMin,
         if (dest != null) 'dest': dest,
+        if (userName != null && userName.isNotEmpty) 'userName': userName,
         'updatedAt': FieldValue.serverTimestamp(),
       }).timeout(_wait);
     } catch (_) {}

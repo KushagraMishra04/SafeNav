@@ -23,7 +23,6 @@ Future<void> main() async {
       options: DefaultFirebaseOptions.currentPlatform,
     );
   } catch (_) {
-    // If Firebase configuration is missing, app runs safely with on-device features
     try {
       await Firebase.initializeApp();
     } catch (_) {}
